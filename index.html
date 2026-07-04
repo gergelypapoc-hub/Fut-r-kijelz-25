@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="hu">
+<head>
+  <meta charset="UTF-8">
+  <title>BKK Élő Ikerkijelző</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+      @import url('https://fonts.googleapis.com/css2?family=Ubuntu+Mono:wght=700&family=Ubuntu:wght=500;700&display=swap');
+      .bkk-board-bg { background-color: #203346; background-image: radial-gradient(rgba(255,255,255,0.05) 1px, transparent 0); background-size: 4px 4px; }
+      .led-amber { color: #ffaa00; text-shadow: 0 0 3px rgba(255, 170, 0, 0.7); }
+      .led-font { font-family: 'Ubuntu Mono', monospace; font-weight: 700; text-transform: uppercase; }
+      .marquee-container { overflow: hidden; white-space: nowrap; width: 100%; position: relative; }
+      .marquee-text { display: inline-block; padding-left: 100%; animation: marquee 10s linear infinite; }
+      @keyframes marquee { 0% { transform: translate(0, 0); } 100% { transform: translate(-100%, 0); } }
+  </style>
+</head>
+<body class="bg-neutral-950 p-2">
+
+  <div class="max-w-4xl mx-auto mb-4 bg-neutral-900 p-3 rounded border border-neutral-800 flex flex-col gap-2">
+      <input type="text" id="api-key" placeholder="API Kulcs" class="bg-neutral-800 border border-neutral-700 text-white text-xs rounded px-2 py-1">
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-2">
+          <div>
+              <input type="text" id="stopId1" placeholder="1. Megálló ID" class="w-full bg-neutral-800 border border-neutral-700 text-white text-xs rounded px-2 py-1 mb-1">
+              <input type="text" id="lines1" placeholder="Járatok (51A,2B)" class="w-full bg-neutral-800 border border-neutral-700 text-white text-xs rounded px-2 py-1">
+          </div>
+          <div>
+              <input type="text" id="stopId2" placeholder="2. Megálló ID" class="w-full bg-neutral-800 border border-neutral-700 text-white text-xs rounded px-2 py-1 mb-1">
+              <input type="text" id="lines2" placeholder="Járatok (51A,2B)" class="w-full bg-neutral-800 border border-neutral-700 text-white text-xs rounded px-2 py-1">
+          </div>
+      </div>
+      <button id="btn-save" class="bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs px-4 py-1 rounded">Mentés és Frissítés</button>
+  </div>
+
+  <div class="max-w-4xl mx-auto grid grid-cols-1 md:grid-cols-2 gap-4">
+      <div class="p-2 bg-slate-800 rounded-lg border border-slate-900"><div class="bkk-board-bg p-3 border-4 border-slate-700 flex flex-col h-[300px]">
+          <div id="data1" class="flex flex-col led-font led-amber text-xl space-y-2"></div>
+      </div></div>
+      <div class="p-2 bg-slate-800 rounded-lg border border-slate-900"><div class="bkk-board-bg p-3 border-4 border-slate-700 flex flex-col h-[300px]">
+          <div id="data2" class="flex flex-col led-font led-amber text-xl space-y-2"></div>
+      </div></div>
+  </div>
+
+  <script>
+      async function updateBoard(stopId, linesInput, elementId) {
+          const key = document.getElementById('api-key').value.trim();
+          const container = document.getElementById(elementId);
+          if (!key || !stopId) return;
+
+          const allowedLines = linesInput.trim() ? linesInput.split(',').map(l => l.trim().toUpperCase()) : [];
+
+          try {
+              const res = await fetch(`https://go.bkk.hu/api/query/v1/ws/otp/api/where/arrivals-and-departures-for-stop.json?stopId=${stopId}&onlyDepartures=true&limit=20&key=${key}`);
+              const json = await res.json();
+              if (json.code !== 200) return;
+
+              const now = Math.floor(Date.now() / 1000);
+              const rows = json.data.entry.stopTimes.map(st => {
+                  const route = json.data.references.routes[json.data.references.trips[st.tripId]?.routeId];
+                  if (allowedLines.length > 0 && !allowedLines.includes(route?.shortName.toUpperCase())) return null;
+
+                  const timeValue = st.predictedArrivalTime || st.arrivalTime;
+                  if (!timeValue) return null;
+
+                  const diff = Math.round((timeValue - now) / 60);
+                  const delay = Math.round(((st.predictedArrivalTime || st.arrivalTime) - st.arrivalTime) / 60);
+                  const delayStr = delay !== 0 ? ` (${delay > 0 ? '+' : ''}${delay})` : "";
+                  
+                  return { 
+                      line: route?.shortName || "?", 
+                      dest: st.stopHeadsign + delayStr, 
+                      eta: diff <= 0 ? "MOST" : `${diff} MIN` 
+                  };
+              }).filter(x => x).slice(0, 8);
+
+              container.innerHTML = rows.map(r => `
+                  <div class="flex justify-between items-center text-[14px]">
+                      <span class="w-[15%]">${r.line}</span>
+                      <span class="w-[60%] marquee-container"><span class="marquee-text">${r.dest}</span></span>
+                      <span class="w-[25%] text-right">${r.eta}</span>
+                  </div>`).join('');
+          } catch (e) { container.innerHTML = "<div class='text-red-500'>Hiba!</div>"; }
+      }
+
+      function refreshAll() {
+          updateBoard(document.getElementById('stopId1').value, document.getElementById('lines1').value, 'data1');
+          updateBoard(document.getElementById('stopId2').value, document.getElementById('lines2').value, 'data2');
+      }
+
+      document.getElementById('btn-save').onclick = refreshAll;
+      window.onload = () => { refreshAll(); setInterval(refreshAll, 30000); };
+  </script>
+</body>
+</html>
+'btn-save').onclick = () => {
+          localStorage.setItem('bkk_key', document.getElementById('api-key').value);
+          localStorage.setItem('stop1', document.getElementById('stopId1').value);
+          localStorage.setItem('lines1', document.getElementById('lines1').value);
+          localStorage.setItem('stop2', document.getElementById('stopId2').value);
+          localStorage.setItem('lines2', document.getElementById('lines2').value);
+          refreshAll();
+      };
+
+      window.onload = () => {
+          document.getElementById('api-key').value = localStorage.getItem('bkk_key') || "";
+          document.getElementById('stopId1').value = localStorage.getItem('stop1') || "";
+          document.getElementById('lines1').value = localStorage.getItem('lines1') || "";
+          document.getElementById('stopId2').value = localStorage.getItem('stop2') || "";
+          document.getElementById('lines2').value = localStorage.getItem('lines2') || "";
+          if(localStorage.getItem('stop1')) { refreshAll(); setInterval(refreshAll, 30000); }
+      };
+  </script>
+</body>
+</html>
+error("Lekérdezési hiba:", err);
+                document.getElementById(elementId).innerHTML = `<span class="error-msg">Hálózati hiba. A BKK szervere nem érhető el.</span>`;
+            }
+        }
+
+        function saveAndRefresh() {
+            localStorage.setItem('apiKey', document.getElementById('apiKey').value.trim());
+            localStorage.setItem('stop1', document.getElementById('stopId1').value.trim());
+            localStorage.setItem('stop2', document.getElementById('stopId2').value.trim());
+            refreshAll();
+        }
+
+        function refreshAll() {
+            const stop1 = document.getElementById('stopId1').value.trim();
+            const stop2 = document.getElementById('stopId2').value.trim();
+            
+            if (stop1) getArrivals(stop1, 'data1');
+            if (stop2) getArrivals(stop2, 'data2');
+        }
+
+        window.onload = () => {
+            document.getElementById('apiKey').value = localStorage.getItem('apiKey') || defaultKey;
+            
+            // Tesztként elsőre a Blaha Lujza teret hagyjuk benne
+            document.getElementById('stopId1').value = localStorage.getItem('stop1') || 'BKK_F01103'; 
+            document.getElementById('stopId2').value = localStorage.getItem('stop2') || 'BKK_F03940';
+            
+            saveAndRefresh();
+            setInterval(refreshAll, 30000);
+        };
+    </script>
+</body>
+</html>
+ // Automatikus frissítés 30 másodpercenként
+            setInterval(refreshAll, 30000);
+        };
+    </script>
+</body>
+</html>
